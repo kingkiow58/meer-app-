@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Sam" />
+    <meta name="theme-color" content="#0f172a" />
+    <title>Sam</title>
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main class="app">
+      <section class="card">
+        <h1>Sam</h1>
+        <p class="subtitle">Works on iPhone and computer. Open it in Safari or Chrome, then add it to your home screen on iPhone.</p>
+        <p>Say “Sam” and ask for help. Tap the camera button to show a homework page.</p>
+
+        <div class="tips">
+          <strong>Use it on:</strong>
+          <span>iPhone • Computer • Tablet</span>
+        </div>
+
+        <div class="video-wrap">
+          <video id="video" autoplay playsinline muted></video>
+        </div>
+
+        <div class="controls">
+          <button id="cameraBtn">Start Camera</button>
+          <button id="listenBtn">Start Listening</button>
+          <button id="askBtn">Ask Sam</button>
+          <button id="captureBtn">Take Photo & Ask</button>
+        </div>
+
+        <div class="status" id="status">Ready to help.</div>
+
+        <textarea id="prompt" placeholder="Type a question or say 'Sam' and speak after it..."></textarea>
+
+        <div class="response" id="response">Sam will answer here.</div>
+      </section>
+    </main>
+
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+        });
+      }
+
+      const video = document.getElementById('video');
+      const promptInput = document.getElementById('prompt');
+      const responseBox = document.getElementById('response');
+      const statusBox = document.getElementById('status');
+      const cameraBtn = document.getElementById('cameraBtn');
+      const listenBtn = document.getElementById('listenBtn');
+      const askBtn = document.getElementById('askBtn');
+      const captureBtn = document.getElementById('captureBtn');
+
+      let stream;
+      let recognition;
+      let listening = false;
+
+      async function startCamera() {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          video.srcObject = stream;
+          statusBox.textContent = 'Camera ready.';
+          cameraBtn.textContent = 'Camera On';
+        } catch (error) {
+          statusBox.textContent = 'Camera permission is required.';
+          console.error(error);
+        }
+      }
+
+      function speak(text) {
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(text);
+          utterance.lang = 'en-US';
+          window.speechSynthesis.speak(utterance);
+        }
+      }
+
+      async function askSam({ text, image }) {
+        responseBox.textContent = 'Thinking...';
+        statusBox.textContent = 'Sam is thinking...';
+
+        const res = await fetch('/api/ask', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text, image })
+        });
+
+        const data = await res.json();
+        responseBox.textContent = data.answer || 'No answer returned.';
+        statusBox.textContent = 'Answered.';
+        if (typeof window.speechSynthesis !== 'undefined') {
+          speak(data.answer);
+        }
+      }
+
+      function capturePhoto() {
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/jpeg');
+      }
+
+      function setupSpeechRecognition() {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) {
+          statusBox.textContent = 'Voice wake word is not supported in this browser. You can still use text and camera features.';
+          return;
+        }
+
+        recognition = new SpeechRecognition();
+        recognition.lang = 'en-US';
+        recognition.continuous = false;
+        recognition.interimResults = false;
+
+        recognition.onresult = (event) => {
+          const transcript = event.results[event.results.length - 1][0].transcript.trim();
+          promptInput.value = transcript;
+          if (transcript.toLowerCase().includes('sam')) {
+            const cleaned = transcript.replace(/sam/gi, '').trim();
+            askSam({ text: cleaned || 'Help me with this homework.' });
+          } else {
+            statusBox.textContent = 'Listening for “Sam”…';
+          }
+        };
+
+        recognition.onerror = () => {
+          statusBox.textContent = 'Voice input stopped.';
+        };
+      }
+
+      function startListening() {
+        if (!recognition) {
+          setupSpeechRecognition();
+        }
+
+        if (recognition) {
+          try {
+            recognition.start();
+            statusBox.textContent = 'Listening for “Sam”…';
+          } catch (error) {
+            statusBox.textContent = 'Voice input is already active.';
+          }
+        } else {
+          statusBox.textContent = 'Voice input is not available here. Use the text box instead.';
+        }
+      }
+
+      cameraBtn.addEventListener('click', startCamera);
+      listenBtn.addEventListener('click', startListening);
+
+      askBtn.addEventListener('click', () => {
+        const text = promptInput.value.trim();
+        if (text) {
+          askSam({ text });
+        }
+      });
+
+      captureBtn.addEventListener('click', () => {
+        if (!stream) {
+          statusBox.textContent = 'Start the camera first.';
+          return;
+        }
+        const text = promptInput.value.trim() || 'Please help me with this homework.';
+        const image = capturePhoto();
+        askSam({ text, image });
+      });
+
+      document.addEventListener('DOMContentLoaded', () => {
+        setupSpeechRecognition();
+        askBtn.textContent = 'Ask Sam';
+        cameraBtn.textContent = 'Start Camera';
+        listenBtn.textContent = 'Start Listening';
+        captureBtn.textContent = 'Take Photo & Ask';
+        startListening();
+      });
+
+      document.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault();
+          const text = promptInput.value.trim();
+          if (text) {
+            askSam({ text });
+          }
+        }
+      });
+    </script>
+  </body>
+</html>
